@@ -521,7 +521,16 @@ function findCard_(query) {
   return { candidates: matches };
 }
 
-function moveByQuery_(query, targetKey, label, ev) {
+/**
+ * 改狀態。第一個詞是卡號或關鍵字，後面的文字是補充說明，會一起留言到卡片上：
+ *   /done 12 已更新資料來源，改用 pdf
+ *   /wait 12 等廠商回覆報價
+ */
+function moveByQuery_(arg, targetKey, label, ev) {
+  var parts = splitCardArg_(arg);
+  var query = parts.query;
+  var note = parts.rest;
+
   if (!query) {
     reply_(ev.replyToken, '要指定哪一張卡片，例如 /done 12 或 /done 報表\n\n' + renderOpenCards_());
     return;
@@ -569,6 +578,19 @@ function moveByQuery_(query, targetKey, label, ev) {
       }
     } else {
       extra = '\n（用 /bind 綁定 Trello 帳號，之後認領會自動標記到你）';
+    }
+  }
+
+  // 補充說明寫成留言，標上狀態與發話者；卡片已經移動了，留言失敗不擋流程
+  if (note) {
+    try {
+      trelloPost_('/cards/' + res.card.id + '/actions/comments', {
+        text: senderName_(ev) + '：【' + label + '】' + note
+      });
+      extra += '\n已把說明留言到卡片。';
+    } catch (err) {
+      trace_('[移動] 補充說明留言失敗: ' + err);
+      extra += '\n（說明留言失敗，請改用 /note ' + res.card.idShort + ' 補上）';
     }
   }
 
