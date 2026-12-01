@@ -18,7 +18,7 @@
 var ASK_SEARCH_CANDIDATES = ['web_search', 'web_search_preview'];
 
 /** /ask 時一起帶進去的聊天室近況則數（0 = 不帶） */
-var ASK_CHAT_CONTEXT = 30;
+var ASK_CHAT_CONTEXT = 20;
 var ASK_CHAT_SCAN_ROWS = 600;    // 只掃試算表最後幾列找這個聊天室的訊息
 var ASK_CHAT_MAX_LINE = 300;     // 單則訊息過長就截斷，避免一則長文吃掉整個提示
 
