@@ -17,6 +17,52 @@
 
 var ASK_SEARCH_CANDIDATES = ['web_search', 'web_search_preview'];
 
+/** /ask 時一起帶進去的聊天室近況則數（0 = 不帶） */
+var ASK_CHAT_CONTEXT = 30;
+var ASK_CHAT_SCAN_ROWS = 600;    // 只掃試算表最後幾列找這個聊天室的訊息
+var ASK_CHAT_MAX_LINE = 300;     // 單則訊息過長就截斷，避免一則長文吃掉整個提示
+
+/**
+ * 從 Archive.gs 的存檔試算表讀出「這個聊天室」最近 n 則訊息，給 /ask 當背景。
+ *
+ * 只取同一個對話ID：群組就是那個群組，私訊就是你和 bot 的私訊，不會混到別的群組。
+ * 這則 /ask 本身已經先被存檔了（handleEvent_ 先 archiveEvent_ 才分派指令），
+ * 用 messageId 排除，免得問題被重複帶入。
+ * 貼圖與叫 bot 做事的指令（/list、/done…）是操作不是對話，略過；/ask 的提問保留。
+ * 存檔沒啟用或讀取失敗就回空陣列，/ask 照常運作。
+ */
+function recentChatLines_(ev, n) {
+  if (!n) return [];
+  var sheetId = PropertiesService.getScriptProperties().getProperty('ARCHIVE_SHEET_ID');
+  var src = ev.source || {};
+  var chatId = src.groupId || src.roomId || src.userId;
+  if (!sheetId || !chatId) return [];
+
+  try {
+    var sh = SpreadsheetApp.openById(sheetId).getSheetByName('log');
+    var last = sh.getLastRow();
+    if (last < 2) return [];
+    var start = Math.max(2, last - ASK_CHAT_SCAN_ROWS + 1);
+    var rows = sh.getRange(start, 1, last - start + 1, 9).getDisplayValues();
+    var selfId = ev.message && ev.message.id;
+
+    var out = [];
+    for (var i = rows.length - 1; i >= 0 && out.length < n; i--) {
+      var r = rows[i];   // 時間, 來源類型, 對話ID, 對話名稱, userId, 發言人, 訊息類型, 內容, messageId
+      if (r[2] !== chatId || r[8] === selfId || r[6] === 'sticker') continue;
+      var text = String(r[7]).replace(/^'/, '').replace(/^[@＠]{3}\s*/, '');
+      if (/^\//.test(text) && !/^\/(ask|問)\b/i.test(text)) continue;
+      text = text.replace(/\n/g, ' / ');
+      if (text.length > ASK_CHAT_MAX_LINE) text = text.slice(0, ASK_CHAT_MAX_LINE) + '…';
+      out.push(String(r[0]).slice(5, 16) + ' ' + r[5] + '：' + text);
+    }
+    return out.reverse();
+  } catch (err) {
+    trace_('[ask] 讀取聊天室近況失敗，略過：' + err);
+    return [];
+  }
+}
+
 /** 送一次 codex 請求，tools 可以是 null。回傳 { code, raw } */
 function codexPost_(instructions, userText, tools) {
   var at = codexAccessToken_();
@@ -150,6 +196,7 @@ function llmChatWeb_(question, ev) {
 
   var hist = askHistory_(ev);
   var context = hist.map(function (h) { return '使用者：' + h.q + '\n你：' + h.a; }).join('\n\n');
+  var chat = recentChatLines_(ev, ASK_CHAT_CONTEXT);
   var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
 
   var instructions = [
@@ -162,10 +209,13 @@ function llmChatWeb_(question, ev) {
     '- 不要在內文貼網址，來源會由系統另外附在最後。',
     '- 回答控制在 400 字以內，除非對方明確要求詳細說明。',
     '- 搜尋結果彼此矛盾或查不到時，照實說，不要編造。',
-    hist.length ? '\n先前的對話（供參考，不用重述）：\n' + context : ''
+    '- 下面附的聊天室近況只是背景，問題跟它有關才引用；不要把聊天內容當成搜尋關鍵字送出去。',
+    chat.length ? '\n這個聊天室最近的訊息（時間 發言人：內容，供理解「剛剛說的那個」這類指涉）：\n' + chat.join('\n') : '',
+    hist.length ? '\n你和這位使用者先前的 /ask 對話（供參考，不用重述）：\n' + context : ''
   ].join('\n');
 
-  trace_('[ask] ' + question.slice(0, 60) + (hist.length ? '　（帶 ' + hist.length + ' 輪上下文）' : ''));
+  trace_('[ask] ' + question.slice(0, 60) + (hist.length ? '　（帶 ' + hist.length + ' 輪上下文）' : '') +
+    '　聊天室近況 ' + chat.length + ' 則');
 
   var r;
   try {
