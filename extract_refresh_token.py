@@ -71,7 +71,26 @@ def main():
     client_id = os.getenv("OPENAI_CLIENT_ID") or "app_EMoamEEZ73f0CkXaXp7hrann"
     print("\n另外要設的屬性：")
     print(f"  OPENAI_CLIENT_ID = {client_id}")
+
+    # 交給 bot 之後，電腦上這份不能再用：my-agent 一換發，bot 手上那份就被 OpenAI 作廢。
+    # 只有複製成功才刪，免得兩邊都沒有。
+    if ok and "--handoff" in sys.argv:
+        remove_local_token()
+        print("\n已刪除電腦上的 token（--handoff）。之後 my-agent 要用時會要求重新登入。")
+    elif ok:
+        print("\n提醒：電腦上仍保留同一份 token。若 my-agent 之後換發，bot 的會被作廢。")
+        print("      不再使用 my-agent 的話，加 --handoff 重跑一次就會刪掉電腦上的這份。")
     return 0
+
+
+def remove_local_token():
+    try:
+        import keyring
+        keyring.delete_password(KEYCHAIN_SERVICE, KEYCHAIN_KEY)
+    except Exception:
+        pass
+    if TOKEN_FILE.exists():
+        TOKEN_FILE.unlink()
 
 
 if __name__ == "__main__":
