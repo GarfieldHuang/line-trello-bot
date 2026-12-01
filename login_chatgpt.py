@@ -18,6 +18,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -49,13 +50,16 @@ def pkce_pair():
 
 def wait_for_code(state):
     result = {}
+    done = threading.Event()
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             if not self.path.startswith("/auth/callback"):
                 self.send_response(404); self.end_headers(); return
-            if q.get("state", [""])[0] != state:
+            if "code" in result:
+                pass   # 已經拿到授權碼，後續的重複請求只回結果頁
+            elif q.get("state", [""])[0] != state:
                 result["error"] = "state 不符，可能不是這次發起的登入"
             elif "code" in q:
                 result["code"] = q["code"][0]
@@ -69,7 +73,9 @@ def wait_for_code(state):
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
             self.wfile.write(body)
-            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            # 瀏覽器常對同一網址再發一次請求（預先載入、重新整理）。收到後多留幾秒，
+            # 讓後續請求也看到結果頁，而不是「拒絕連線」讓人以為失敗了
+            done.set()
 
         def log_message(self, *a):
             pass
@@ -87,10 +93,11 @@ def wait_for_code(state):
                  "  taskkill /IM pythonw.exe /F\n"
                  "然後再重跑一次。")
 
-    timer = threading.Timer(TIMEOUT_SEC, server.shutdown)
-    timer.start()
-    server.serve_forever()
-    timer.cancel()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    done.wait(TIMEOUT_SEC)
+    if done.is_set():
+        time.sleep(5)   # 多留幾秒接住瀏覽器的重複請求
+    server.shutdown()
     server.server_close()
     return result
 
